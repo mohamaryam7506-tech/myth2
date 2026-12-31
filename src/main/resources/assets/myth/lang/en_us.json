@@ -1,0 +1,19 @@
+{
+  "itemGroup.myth": "Myth Weapons",
+  "item.myth.helmet": "Warden Blast Helmet",
+  "item.myth.chestplate": "Phoenix Chestplate",
+  "item.myth.leggings": "Leap Leggings",
+  "item.myth.boots": "Meteor Boots",
+  "item.myth.mana_eye": "Mana Eye",
+  "item.myth.guide_book": "Myth Guide",
+  "item.myth.void_sword": "Void Sword",
+  "item.myth.soul_sword": "Soul Sword",
+  "item.myth.storm_katana": "Storm Katana",
+  "key.category.myth.abilities": "Myth",
+  "key.myth.tnt": "Helmet: TNT circle",
+  "key.myth.wind": "Helmet: wind charges",
+  "key.myth.shields": "Chestplate: shields",
+  "key.myth.leap": "Leggings: leap",
+  "key.myth.slam": "Boots: meteors",
+  "key.myth.activate": "Swords: use skill"
+}

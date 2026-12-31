@@ -1,0 +1,1 @@
+{"model": {"type": "minecraft:select", "property": "minecraft:display_context", "cases": [{"when": "gui", "model": {"type": "minecraft:model", "model": "myth:item/soul_sword"}}], "fallback": {"type": "minecraft:model", "model": "myth:item/soul_sword_held"}}}
