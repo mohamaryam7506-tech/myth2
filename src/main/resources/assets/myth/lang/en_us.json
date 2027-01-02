@@ -15,5 +15,13 @@
   "key.myth.shields": "Chestplate: shields",
   "key.myth.leap": "Leggings: leap",
   "key.myth.slam": "Boots: meteors",
-  "key.myth.activate": "Swords: use skill"
+  "key.myth.activate": "Swords: use skill",
+  "item.myth.demon_sigil": "Abyss Demon Sigil",
+  "item.myth.demon_heart": "Abyss Demon Heart",
+  "item.myth.dragon_sigil": "Hell Dragon Sigil",
+  "item.myth.dragon_heart": "Hell Dragon Heart",
+  "item.myth.spider_sigil": "Cursed Crawler Sigil",
+  "item.myth.spider_heart": "Cursed Crawler Heart",
+  "item.myth.fortress_blueprint": "Fortress & Dungeon Blueprint",
+  "item.myth.camp_blueprint": "Camp Blueprint"
 }

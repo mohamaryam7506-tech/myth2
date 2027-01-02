@@ -2,7 +2,7 @@ plugins {
     id 'fabric-loom' version '1.14-SNAPSHOT'
 }
 
-version = '1.8'
+version = '2.1'
 
 dependencies {
     minecraft 'com.mojang:minecraft:1.21.11'
@@ -14,3 +14,9 @@ dependencies {
 tasks.withType(JavaCompile).configureEach {
     options.release = 21
 }
+
+// يصنع موديلات الوحوش قبل البناء
+def genAssets = tasks.register('genAssets', Exec) {
+    commandLine 'python3', "${projectDir}/tools/gen.py"
+}
+tasks.named('processResources') { dependsOn genAssets }

@@ -86,8 +86,7 @@ public class Swords {
     private static final class Skin {
         Entity display;
         String name, frame = "idle", pose;
-        int height;
-        float scale;
+        float height, scale;
         long born, poseUntil;
         Vec3 last;
     }
@@ -122,7 +121,7 @@ public class Swords {
 
     // ---------------- minions ----------------
 
-    private Mob spawn(ServerPlayer p, EntityType<?> type, double health, double scale) {
+    Mob spawn(ServerPlayer p, EntityType<?> type, double health, double scale) {
         ServerLevel level = p.level();
         Entity entity = type.create(level, EntitySpawnReason.TRIGGERED);
         if (!(entity instanceof Mob mob)) return null;
@@ -134,7 +133,12 @@ public class Swords {
         if (size != null) size.setBaseValue(scale);
         mob.setHealth((float) health);
         mob.addTag("myth_minion");
+        mob.setSilent(true); // بلا أصوات الغولم
         level.addFreshEntity(mob);
+        // ما يطيح حتى حاجة كي يموت
+        level.getServer().getCommands().performPrefixedCommand(
+                level.getServer().createCommandSourceStack().withSuppressedOutput(),
+                "data merge entity " + mob.getStringUUID() + " {DeathLootTable:\"minecraft:empty\"}");
         return mob;
     }
 
@@ -153,7 +157,7 @@ public class Swords {
                 && d.target.distanceToSqr(p) < 900 && !isMinionOf(p, d.target)) return d.target;
         LivingEntity best = null;
         for (LivingEntity e : p.level().getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(16),
-                e -> e != p && e.isAlive() && (e instanceof Enemy || e instanceof ServerPlayer))) {
+                e -> e != p && e.isAlive() && (e instanceof Enemy || e instanceof ServerPlayer || e.getTags().contains("myth_boss")))) {
             if (isMinionOf(p, e) || (e instanceof ServerPlayer other && (other.isCreative() || other.isSpectator()))) continue;
             if (best == null || e.distanceToSqr(p) < best.distanceToSqr(p)) best = e;
         }
@@ -163,7 +167,7 @@ public class Swords {
     private LivingEntity weakest(ServerPlayer p, Data d, LivingEntity fallback) {
         LivingEntity best = fallback;
         for (LivingEntity e : p.level().getEntitiesOfClass(LivingEntity.class, p.getBoundingBox().inflate(20),
-                e -> e != p && e.isAlive() && (e instanceof Enemy || e instanceof ServerPlayer))) {
+                e -> e != p && e.isAlive() && (e instanceof Enemy || e instanceof ServerPlayer || e.getTags().contains("myth_boss")))) {
             if (isMinionOf(p, e) || (e instanceof ServerPlayer other && (other.isCreative() || other.isSpectator()))) continue;
             if (best == null || e.getHealth() < best.getHealth()) best = e;
         }
@@ -206,33 +210,25 @@ public class Swords {
         }
     }
 
-    private static int heightOf(String name) {
-        return switch (name) {
-            case "rabbit" -> 19;
-            case "bird" -> 20;
-            case "wolf_fire", "wolf_ice" -> 24;
-            case "wolf_merged" -> 27;
-            case "armor", "warrior" -> 34;
-            case "golem" -> 37;
-            case "spirit" -> 36;
-            case "hand_right", "hand_left" -> 39;
-            case "roots" -> 25;
-            default -> 47;
-        };
+    // الأحجام يكتبها tools/gen.py وقت البناء
+    private static final java.util.Properties SIZES = loadSizes();
+
+    private static java.util.Properties loadSizes() {
+        java.util.Properties sizes = new java.util.Properties();
+        try (java.io.InputStream in = Swords.class.getResourceAsStream("/myth_skins.properties")) {
+            if (in != null) sizes.load(in);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+        return sizes;
+    }
+
+    private static float heightOf(String name) {
+        return Float.parseFloat(SIZES.getProperty(name, "40,1").split(",")[0]);
     }
 
     private static float sizeOf(String name) {
-        return switch (name) {
-            case "rabbit" -> 2.0f;
-            case "spirit", "warrior" -> 1.8f;
-            case "bird" -> 3.6f;
-            case "wolf_fire", "wolf_ice" -> 2.4f;
-            case "wolf_merged" -> 3.5f;
-            case "armor", "golem" -> 2.1f;
-            case "magma" -> 2.4f; // حوالي 7 بلوكات
-            case "roots" -> 1.6f;
-            default -> 1f;
-        };
+        return Float.parseFloat(SIZES.getProperty(name, "40,1").split(",")[1]);
     }
 
     // كل إطار تاع الأنيميشن هو موديل وحدو
@@ -260,7 +256,20 @@ public class Swords {
         return display;
     }
 
-    private void skin(Mob mob, String name) {
+    boolean isSkinDisplay(Entity display) {
+        return skins.values().stream().anyMatch(s -> s.display == display) || props.stream().anyMatch(p -> p.display() == display);
+    }
+
+    // جنود وشخصيات: بلا سحابة وبلا اهتزاز
+    void quietSkin(Mob mob, String name) {
+        skin(mob, name, true);
+    }
+
+    void skin(Mob mob, String name) {
+        skin(mob, name, false);
+    }
+
+    private void skin(Mob mob, String name, boolean quiet) {
         if (mob == null) return;
         Skin old = skins.remove(mob);
         if (old != null) old.display.discard();
@@ -268,7 +277,7 @@ public class Swords {
         skin.name = name;
         skin.height = heightOf(name);
         skin.scale = sizeOf(name);
-        skin.born = System.currentTimeMillis();
+        skin.born = quiet ? 0L : System.currentTimeMillis();
         skin.last = mob.position();
         skin.display = makeDisplay((ServerLevel) mob.level(), name,
                 mob.position().subtract(0, skin.height * skin.scale / 32.0, 0)); // يبدا تحت الأرض
@@ -276,6 +285,9 @@ public class Swords {
         mob.setInvisible(true);
         mob.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
         skins.put(mob, skin);
+        // اهتزاز الأرض وهو يخرج
+        if (!quiet) mob.level().playSound(null, mob.getX(), mob.getY(), mob.getZ(),
+                SoundEvents.WARDEN_EMERGE, net.minecraft.sounds.SoundSource.HOSTILE, 1.2f, 0.7f);
     }
 
     void pose(Entity entity, String pose, long millis) {
@@ -332,12 +344,14 @@ public class Swords {
                         ? "strike" : skin.pose;
             } else if (skin.name.startsWith("hand")) {
                 frame = time - skin.born > 1200 ? "attack" : "idle"; // يقبضو
-            } else if (skin.name.equals("bird")) {
-                String[] flap = {"walk1", "fly", "walk2", "fly"};
-                frame = mob.onGround() && !mob.isVehicle() ? "idle" : flap[(mob.tickCount / 4) % 4];
-            } else if (moving) {
-                String[] walk = {"walk1", "idle", "walk2", "idle"};
-                frame = walk[(mob.tickCount / 3) % 4];
+            } else if (skin.name.equals("bird") || (skin.name.equals("dragon") && !mob.onGround())) {
+                String[] flap = {"walk1", "walk1h", "fly", "walk2h", "walk2", "walk2h", "fly", "walk1h"};
+                frame = skin.name.equals("bird") && mob.onGround() && !mob.isVehicle() ? "idle" : flap[(mob.tickCount / 2) % 8];
+            } else if (moving && !skin.name.equals("roots")) {
+                String[] walk = {"idle", "walk1h", "walk1", "walk1h", "idle", "walk2h", "walk2", "walk2h"};
+                frame = walk[(mob.tickCount / 2) % 8];
+            } else if (skin.name.equals("roots")) {
+                frame = "idle";
             } else { // واقف: يشوف يمين ويسار
                 long phase = (time / 700 + mob.getId()) % 6;
                 frame = phase == 1 ? "lookl" : phase == 4 ? "lookr" : "idle";
@@ -507,6 +521,22 @@ public class Swords {
                 default -> "magma";
             });
         }
+    }
+
+    // /myth summon : يخرج الوحش مباشرة بلا مانا ولا ترويض
+    void summonByCommand(ServerPlayer p, int beast) {
+        Data d = data(p);
+        int mana = MythMod.mana(p);
+        d.beast = beast;
+        d.deadUntil[beast] = 0;
+        d.rabbits = 20;
+        if (d.wildMob != null) d.wildMob.discard();
+        d.wildMob = null;
+        p.setAttached(TAMED, p.getAttachedOrElse(TAMED, 0) | (1 << beast));
+        dismiss(d);
+        p.setAttached(MythMod.MANA, Math.max(mana, BEAST_COST[beast]));
+        summon(p, d);
+        p.setAttached(MythMod.MANA, mana);
     }
 
     // الدرع الحي ياكل الضربات في بلاصتك

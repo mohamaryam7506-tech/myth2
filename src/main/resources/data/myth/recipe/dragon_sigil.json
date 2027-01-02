@@ -1,0 +1,1 @@
+{"type": "minecraft:crafting_shaped", "category": "misc", "pattern": ["OEO", "EXE", "OEO"], "key": {"O": "minecraft:obsidian", "E": "myth:mana_eye", "X": "minecraft:blaze_rod"}, "result": {"id": "myth:dragon_sigil", "count": 1}}

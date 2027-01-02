@@ -37,6 +37,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeModifier;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.item.PrimedTnt;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.entity.player.Player;
@@ -108,6 +110,12 @@ public class MythMod implements ModInitializer {
     private Item helmet, chestplate, leggings, boots, manaEye, guideBook;
     Item voidSword, soulSword, stormKatana;
     private long ticks;
+    private final Bosses bosses = new Bosses(swords);
+    private Item[] sigils, hearts;
+    private Item fortressBlueprint, campBlueprint;
+    private final Kingdom kingdom = new Kingdom(swords);
+    private static final AttachmentType<Integer> HEARTS = AttachmentRegistry.create(
+            id("hearts"), b -> b.persistent(Codec.INT).copyOnDeath());
 
     private static Identifier id(String path) {
         return Identifier.fromNamespaceAndPath("myth", path);
@@ -187,6 +195,18 @@ public class MythMod implements ModInitializer {
         soulSword = sword("soul_sword");
         stormKatana = sword("storm_katana");
 
+        sigils = new Item[Bosses.NAMES.length];
+        hearts = new Item[Bosses.NAMES.length];
+        for (int i = 0; i < Bosses.NAMES.length; i++) {
+            int boss = i;
+            sigils[i] = register(Bosses.NAMES[i] + "_sigil", p -> new Sigil(p.stacksTo(16), boss));
+            hearts[i] = register(Bosses.NAMES[i] + "_heart", p -> new Heart(p.stacksTo(16).fireResistant(), boss));
+        }
+
+        fortressBlueprint = register("fortress_blueprint", p -> new Blueprint(p.stacksTo(1), true));
+        campBlueprint = register("camp_blueprint", p -> new Blueprint(p.stacksTo(1), false));
+        kingdom.register(manaEye, guideBook, sigils);
+
         Registry.register(BuiltInRegistries.CREATIVE_MODE_TAB, id("tab"), FabricItemGroup.builder()
                 .title(Component.translatable("itemGroup.myth"))
                 .icon(() -> new ItemStack(voidSword))
@@ -226,6 +246,9 @@ public class MythMod implements ModInitializer {
                             for (Item item : kit()) p.getInventory().add(new ItemStack(item));
                         })))));
 
+        registerSpawnCommands();
+        bosses.register();
+
         PayloadTypeRegistry.playC2S().register(AbilityPayload.TYPE, AbilityPayload.CODEC);
         ServerPlayNetworking.registerGlobalReceiver(AbilityPayload.TYPE,
                 (payload, context) -> use(context.player(), payload.ability()));
@@ -233,14 +256,19 @@ public class MythMod implements ModInitializer {
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             ticks++;
             for (ServerPlayer player : server.getPlayerList().getPlayers()) tick(player);
+            bosses.tick(ticks);
+            kingdom.tick(server, ticks);
             swords.tickSkins();
         });
         ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {
             state(handler.getPlayer()).hide();
             swords.clear(handler.getPlayer());
+            kingdom.leave(handler.getPlayer());
         });
         ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
             states.values().forEach(State::hide);
+            bosses.clear();
+            kingdom.clear();
             swords.clearAll(server.getPlayerList().getPlayers());
             swords.tickSkins();
         });
@@ -297,6 +325,11 @@ public class MythMod implements ModInitializer {
 
         ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
             if (source.getEntity() instanceof ServerPlayer killer) swords.onDeath(entity, killer);
+            int boss = bosses.indexOf(entity);
+            if (boss >= 0 && entity.level() instanceof ServerLevel world) { // الغنيمة
+                entity.spawnAtLocation(world, new ItemStack(hearts[boss]));
+                entity.spawnAtLocation(world, new ItemStack(manaEye, 16));
+            }
             if (entity instanceof Enemy && source.getEntity() instanceof ServerPlayer
                     && entity.level() instanceof ServerLevel level && entity.getRandom().nextFloat() < 0.2f) {
                 entity.spawnAtLocation(level, new ItemStack(manaEye));
@@ -305,7 +338,134 @@ public class MythMod implements ModInitializer {
     }
 
     private List<Item> kit() {
-        return List.of(helmet, chestplate, leggings, boots, voidSword, soulSword, stormKatana, manaEye, guideBook);
+        List<Item> list = new ArrayList<>(List.of(helmet, chestplate, leggings, boots,
+                voidSword, soulSword, stormKatana, manaEye, guideBook));
+        list.addAll(List.of(sigils));
+        list.addAll(List.of(hearts));
+        list.add(fortressBlueprint);
+        list.add(campBlueprint);
+        return list;
+    }
+
+    // المخطط: يبني القلعة ولا المعسكر قدامك
+    private final class Blueprint extends Item {
+        private final boolean fortress;
+
+        Blueprint(Item.Properties properties, boolean fortress) {
+            super(properties);
+            this.fortress = fortress;
+        }
+
+        @Override
+        public InteractionResult use(Level level, Player user, InteractionHand hand) {
+            if (user instanceof ServerPlayer player) {
+                if (fortress) kingdom.fortress(player);
+                else kingdom.camp(player);
+                if (!player.isCreative()) player.getItemInHand(hand).shrink(1);
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    // ختم البوص: كليك يمين ويخرج قدامك
+    private final class Sigil extends Item {
+        private final int boss;
+
+        Sigil(Item.Properties properties, int boss) {
+            super(properties);
+            this.boss = boss;
+        }
+
+        @Override
+        public InteractionResult use(Level level, Player user, InteractionHand hand) {
+            if (user instanceof ServerPlayer player && bosses.summon(player, boss) && !player.isCreative()) {
+                player.getItemInHand(hand).shrink(1);
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    // قلب الوحش: +100 مانا قصوى و +4 قلوب (مرة لكل بوص)
+    private final class Heart extends Item {
+        private final int boss;
+
+        Heart(Item.Properties properties, int boss) {
+            super(properties);
+            this.boss = boss;
+        }
+
+        @Override
+        public InteractionResult use(Level level, Player user, InteractionHand hand) {
+            if (user instanceof ServerPlayer player) {
+                int eaten = player.getAttachedOrElse(HEARTS, 0);
+                if ((eaten & (1 << boss)) != 0) {
+                    player.displayClientMessage(Component.literal("You already absorbed this heart"), true);
+                    return InteractionResult.SUCCESS;
+                }
+                player.setAttached(HEARTS, eaten | (1 << boss));
+                int max = Math.min(1000, maxMana(player) + 100);
+                player.setAttached(MAX_MANA, max);
+                player.setAttached(MANA, max);
+                player.getItemInHand(hand).shrink(1);
+                sound(player, SoundEvents.BEACON_ACTIVATE);
+                player.displayClientMessage(Component.literal("+4 hearts, +100 max mana"), true);
+            }
+            return InteractionResult.SUCCESS;
+        }
+    }
+
+    private void bonusHearts(ServerPlayer p) {
+        var health = p.getAttribute(Attributes.MAX_HEALTH);
+        int count = Integer.bitCount(p.getAttachedOrElse(HEARTS, 0));
+        if (health == null || count == 0) return;
+        Identifier key = id("boss_hearts");
+        var current = health.getModifier(key);
+        if (current != null && current.amount() == count * 8.0) return;
+        health.removeModifier(key);
+        health.addTransientModifier(new AttributeModifier(key, count * 8.0, AttributeModifier.Operation.ADD_VALUE));
+    }
+
+    // /myth summon <beast> | boss <name> | give <item>
+    private void registerSpawnCommands() {
+        CommandRegistrationCallback.EVENT.register((dispatcher, access, environment) -> {
+            var summon = Commands.literal("summon");
+            String[] beasts = {"rabbit", "bird", "wolves", "armor", "magma"};
+            for (int i = 0; i < beasts.length; i++) {
+                int beast = i;
+                summon.then(Commands.literal(beasts[i]).executes(c -> run(c.getSource(), "Summoned",
+                        p -> swords.summonByCommand(p, beast))));
+            }
+            var boss = Commands.literal("boss");
+            for (int i = 0; i < Bosses.NAMES.length; i++) {
+                int index = i;
+                boss.then(Commands.literal(Bosses.NAMES[i]).executes(c -> run(c.getSource(), "Boss summoned",
+                        p -> bosses.summon(p, index))));
+                summon.then(Commands.literal(Bosses.NAMES[i]).executes(c -> run(c.getSource(), "Boss summoned",
+                        p -> bosses.summon(p, index))));
+            }
+            var give = Commands.literal("give");
+            for (Item item : kit()) {
+                String name = BuiltInRegistries.ITEM.getKey(item).getPath();
+                give.then(Commands.literal(name).executes(c -> run(c.getSource(), "Given " + name,
+                        p -> p.getInventory().add(new ItemStack(item)))));
+            }
+            var build = Commands.literal("build")
+                    .then(Commands.literal("fortress").executes(c -> run(c.getSource(), "Fortress built", kingdom::fortress)))
+                    .then(Commands.literal("camp").executes(c -> run(c.getSource(), "Camp built", kingdom::camp)));
+            var hire = Commands.literal("hire");
+            for (int i = 0; i < Kingdom.SOLDIERS.length; i++) {
+                int type = i;
+                hire.then(Commands.literal(Kingdom.SOLDIERS[i]).executes(c -> run(c.getSource(), "Hired",
+                        p -> kingdom.hire(p, type))));
+            }
+            var npc = Commands.literal("npc");
+            for (String name : Kingdom.NPCS) {
+                npc.then(Commands.literal(name).executes(c -> run(c.getSource(), "NPC placed",
+                        p -> kingdom.npc(p, name, p.blockPosition().relative(p.getDirection(), 2)))));
+            }
+            dispatcher.register(Commands.literal("myth").then(summon).then(boss).then(give)
+                    .then(build).then(hire).then(npc));
+        });
     }
 
     private int run(CommandSourceStack source, String message, Consumer<ServerPlayer> action) {
@@ -345,6 +505,7 @@ public class MythMod implements ModInitializer {
         ItemStack inHand = p.getMainHandItem();
         if (inHand.is(voidSword) || inHand.is(soulSword) || inHand.is(stormKatana)) sharpen(p, inHand);
         tickHole(p, state(p));
+        if (ticks % 20 == 0) bonusHearts(p);
         swords.tick(p, ticks);
         for (EquipmentSlot slot : EquipmentSlot.values()) {
             ItemStack stack = p.getItemBySlot(slot);
@@ -493,6 +654,10 @@ public class MythMod implements ModInitializer {
             s.holeUntil = System.currentTimeMillis() + 10_000L;
             s.holeLevel = p.level();
             s.hole = p.getEyePosition().add(p.getLookAngle().scale(12));
+            Vec3 c = s.hole; // سحابة كحلة مرعبة
+            p.level().sendParticles(ParticleTypes.LARGE_SMOKE, c.x, c.y, c.z, 500, 2.5, 2.0, 2.5, 0.02);
+            p.level().sendParticles(ParticleTypes.SQUID_INK, c.x, c.y, c.z, 400, 1.5, 1.5, 1.5, 0.15);
+            p.level().playSound(null, c.x, c.y, c.z, SoundEvents.WARDEN_SONIC_CHARGE, SoundSource.PLAYERS, 1.5f, 0.6f);
         }
     }
 
@@ -620,6 +785,13 @@ public class MythMod implements ModInitializer {
         Vec3 c = s.hole;
         level.sendParticles(ParticleTypes.SQUID_INK, c.x, c.y, c.z, 40, 0.8, 0.8, 0.8, 0.01);
         level.sendParticles(ParticleTypes.PORTAL, c.x, c.y, c.z, 60, 1.5, 1.5, 1.5, 0.5);
+        level.sendParticles(ParticleTypes.LARGE_SMOKE, c.x, c.y, c.z, 45, 2.2, 1.6, 2.2, 0.01);
+        for (int i = 0; i < 24; i++) { // حلقة دوامة
+            double a = ticks * 0.3 + i * Math.PI / 12;
+            double r = 2.0 + (i % 3) * 0.8;
+            level.sendParticles(ParticleTypes.SQUID_INK, c.x + Math.cos(a) * r, c.y + Math.sin(a * 0.5) * 0.6,
+                    c.z + Math.sin(a) * r, 2, 0.1, 0.1, 0.1, 0.0);
+        }
         for (Entity e : level.getEntities(p, p.getBoundingBox().move(c.subtract(p.position())).inflate(8))) {
             if (e.getType() == EntityType.ITEM_DISPLAY) continue;
             Vec3 pull = c.subtract(e.position());

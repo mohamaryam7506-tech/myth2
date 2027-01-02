@@ -1,0 +1,1 @@
+{"type": "minecraft:crafting_shaped", "category": "misc", "pattern": ["OEO", "EXE", "OEO"], "key": {"O": "minecraft:obsidian", "E": "myth:mana_eye", "X": "minecraft:fermented_spider_eye"}, "result": {"id": "myth:spider_sigil", "count": 1}}
